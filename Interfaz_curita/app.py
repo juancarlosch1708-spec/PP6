@@ -1,6 +1,8 @@
 import os
 import json
+import smtplib
 import threading
+from email.message import EmailMessage
 from urllib import request as urlrequest
 from urllib.error import URLError
 import certifi
@@ -15,6 +17,13 @@ app = Flask(__name__, template_folder=os.path.join(BASE_DIR, "templates"))
 MONGO_URI = os.environ.get("MONGO_URI")
 ALERTA_WEBHOOK_URL = os.environ.get("ALERTA_WEBHOOK_URL")
 ALERTA_COOLDOWN_MIN = int(os.environ.get("ALERTA_COOLDOWN_MIN", "30"))
+BOTON_COOLDOWN_MIN = int(os.environ.get("BOTON_COOLDOWN_MIN", "5"))
+
+SMTP_HOST = os.environ.get("SMTP_HOST")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+SMTP_USER = os.environ.get("SMTP_USER")
+SMTP_PASS = os.environ.get("SMTP_PASS")
+SMTP_FROM = os.environ.get("SMTP_FROM") or SMTP_USER
 
 client = None
 db = None
@@ -65,6 +74,8 @@ def evaluar_estado(glucosa, sistolica, diastolica):
 
 
 def _enviar_webhook_json(url, payload):
+    if not url:
+        return False
     data = json.dumps(payload).encode("utf-8")
     req = urlrequest.Request(
         url,
@@ -78,6 +89,52 @@ def _enviar_webhook_json(url, payload):
     except URLError as exc:
         print(f"[ALERTA] Error enviando webhook: {exc}")
         return False
+
+
+def _enviar_correo_contacto(destinatario, asunto, cuerpo):
+    if not (SMTP_HOST and SMTP_USER and SMTP_PASS and destinatario):
+        return False
+    msg = EmailMessage()
+    msg["Subject"] = asunto
+    msg["From"] = SMTP_FROM
+    msg["To"] = destinatario
+    msg.set_content(cuerpo)
+    try:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10) as server:
+            server.starttls()
+            server.login(SMTP_USER, SMTP_PASS)
+            server.send_message(msg)
+        return True
+    except Exception as exc:
+        print(f"[ALERTA] Error enviando correo: {exc}")
+        return False
+
+
+def _despachar_notificaciones(payload, contacto_emergencia):
+    if ALERTA_WEBHOOK_URL:
+        _enviar_webhook_json(ALERTA_WEBHOOK_URL, payload)
+
+    correo_contacto = (contacto_emergencia or {}).get("correo", "").strip()
+    if correo_contacto:
+        paciente = payload.get("paciente", "Paciente")
+        severidad = payload.get("severidad", "ALERTA")
+        asunto = f"[{severidad}] Alerta de salud - {paciente}"
+        lineas = [
+            f"Paciente: {paciente}",
+            f"Severidad: {severidad}",
+            f"Fecha (UTC): {payload.get('timestamp_utc', '')}",
+        ]
+        if "mediciones" in payload:
+            m = payload["mediciones"]
+            lineas.append(f"Glucosa: {m.get('glucosa_mg_dl')} mg/dL")
+            lineas.append(f"Presión arterial: {m.get('presion_sistolica_mmhg')}/{m.get('presion_diastolica_mmhg')} mmHg")
+        if payload.get("recomendacion"):
+            lineas.append(f"Recomendación: {payload['recomendacion']}")
+        if payload.get("motivo"):
+            lineas.append(f"Motivo: {payload['motivo']}")
+        if (contacto_emergencia or {}).get("telefono"):
+            lineas.append(f"Teléfono de contacto registrado: {contacto_emergencia['telefono']}")
+        _enviar_correo_contacto(correo_contacto, asunto, "\n".join(lineas))
 
 
 def procesar_alerta_cuidador(
@@ -104,18 +161,21 @@ def procesar_alerta_cuidador(
     if alertas_col is not None:
         reciente = alertas_col.find_one({
             "paciente": paciente,
+            "tipo": {"$ne": "boton_emergencia"},
             "nivel": nivel,
             "timestamp": {"$gte": limite},
         })
         if reciente:
             return {"enviada": False, "motivo": "cooldown_activo"}
 
+    contacto_limpio = contacto_emergencia if isinstance(contacto_emergencia, dict) else {}
     payload = {
         "evento": "alerta_paciente",
+        "tipo": "medicion_automatica",
         "severidad": "GRAVE" if nivel == "peligro" else "REVISION",
         "nivel": nivel,
         "paciente": paciente,
-        "contacto_emergencia": contacto_emergencia or {},
+        "contacto_emergencia": contacto_limpio,
         "mediciones": {
             "glucosa_mg_dl": glucosa,
             "presion_sistolica_mmhg": sistolica,
@@ -125,14 +185,18 @@ def procesar_alerta_cuidador(
         "timestamp_utc": ahora.isoformat(),
     }
 
-    if ALERTA_WEBHOOK_URL:
-        threading.Thread(target=_enviar_webhook_json, args=(ALERTA_WEBHOOK_URL, payload), daemon=True).start()
+    threading.Thread(
+        target=_despachar_notificaciones,
+        args=(payload, contacto_limpio),
+        daemon=True,
+    ).start()
 
     if alertas_col is not None:
         alertas_col.insert_one({
             "paciente": paciente,
+            "tipo": "medicion_automatica",
             "nivel": nivel,
-            "contacto_emergencia": contacto_emergencia or {},
+            "contacto_emergencia": contacto_limpio,
             "payload": payload,
             "timestamp": ahora,
         })
@@ -152,11 +216,11 @@ def registrar_medicion():
 
     data = request.get_json() or {}
     try:
-        paciente = data.get("paciente", "Paciente").strip() or "Paciente"
+        paciente = (data.get("paciente") or "Paciente").strip() or "Paciente"
         glucosa = float(data.get("glucosa"))
         sistolica = int(data.get("sistolica"))
         diastolica = int(data.get("diastolica"))
-        notas = data.get("notas", "").strip()
+        notas = (data.get("notas") or "").strip()
         contacto_emergencia = data.get("contacto_emergencia")
         notificar_en_precaucion = bool(data.get("notificar_en_precaucion", False))
     except (TypeError, ValueError):
@@ -196,6 +260,63 @@ def registrar_medicion():
         "nivel": nivel,
         "recomendacion": recomendacion,
         "alerta_cuidador": alerta_resultado,
+    })
+
+
+@app.route("/api/alerta-emergencia", methods=["POST"])
+def alerta_emergencia_manual():
+    data = request.get_json() or {}
+    paciente = (data.get("paciente") or "Paciente").strip() or "Paciente"
+    motivo = (data.get("motivo") or "El paciente presionó el botón de ayuda de emergencia.").strip()
+    contacto_emergencia = data.get("contacto_emergencia")
+    contacto_limpio = contacto_emergencia if isinstance(contacto_emergencia, dict) else {}
+
+    ahora = datetime.now(timezone.utc)
+    limite = ahora - timedelta(minutes=BOTON_COOLDOWN_MIN)
+
+    if alertas_col is not None:
+        reciente = alertas_col.find_one({
+            "paciente": paciente,
+            "tipo": "boton_emergencia",
+            "timestamp": {"$gte": limite},
+        })
+        if reciente:
+            return jsonify({
+                "status": "cooldown",
+                "enviada": False,
+                "mensaje": f"Ya se envió una alerta manual reciente. Espera {BOTON_COOLDOWN_MIN} min antes de reenviar.",
+            }), 200
+
+    payload = {
+        "evento": "boton_emergencia_paciente",
+        "severidad": "URGENTE",
+        "tipo": "boton_emergencia",
+        "paciente": paciente,
+        "contacto_emergencia": contacto_limpio,
+        "motivo": motivo,
+        "timestamp_utc": ahora.isoformat(),
+    }
+
+    threading.Thread(
+        target=_despachar_notificaciones,
+        args=(payload, contacto_limpio),
+        daemon=True,
+    ).start()
+
+    if alertas_col is not None:
+        alertas_col.insert_one({
+            "paciente": paciente,
+            "tipo": "boton_emergencia",
+            "nivel": "peligro",
+            "contacto_emergencia": contacto_limpio,
+            "payload": payload,
+            "timestamp": ahora,
+        })
+
+    return jsonify({
+        "status": "ok",
+        "enviada": True,
+        "mensaje": "Alerta de emergencia enviada a tu contacto o cuidador.",
     })
 
 
