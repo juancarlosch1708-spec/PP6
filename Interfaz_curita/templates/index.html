@@ -375,7 +375,7 @@
             vozActiva = !vozActiva;
             const btn = document.getElementById('btnVozToggle');
             btn.textContent = vozActiva ? '🔊 Voz Activada' : '🔇 Voz Silenciada';
-            if (!vozActiva) window.speechSynthesis.cancel();
+            if (!vozActiva && 'speechSynthesis' in window) window.speechSynthesis.cancel();
         }
 
         function escucharRespuesta() {
@@ -386,6 +386,14 @@
                     return;
                 }
 
+                if ('speechSynthesis' in window) {
+                    window.speechSynthesis.cancel();
+                }
+
+                if (recognitionActual) {
+                    try { recognitionActual.abort(); } catch (e) {}
+                }
+
                 const recognition = new SpeechRecognition();
                 recognitionActual = recognition;
                 recognition.lang = 'es-MX';
@@ -394,6 +402,7 @@
 
                 const estado = document.getElementById('estadoMicro');
                 const avatar = document.getElementById('avatarBox');
+                let resuelta = false;
 
                 recognition.onstart = () => {
                     estado.textContent = "🎙️ Escuchando tu respuesta...";
@@ -402,6 +411,7 @@
                 };
 
                 recognition.onresult = (event) => {
+                    resuelta = true;
                     const transcripcion = event.results[0][0].transcript.trim();
                     avatar.classList.remove('listening');
                     estado.textContent = `Escuché: "${transcripcion}"`;
@@ -410,13 +420,35 @@
                 };
 
                 recognition.onerror = (event) => {
+                    if (resuelta) return;
                     avatar.classList.remove('listening');
-                    estado.textContent = "No capté el audio.";
-                    estado.className = "text-xs text-center text-slate-400";
+                    const mensajesError = {
+                        "no-speech": "No detecté voz. Intenta hablar un poco más cerca del micrófono.",
+                        "audio-capture": "No se encontró un micrófono disponible.",
+                        "not-allowed": "Permiso de micrófono denegado en el navegador.",
+                        "network": "Error de red con el servicio de reconocimiento de voz."
+                    };
+                    const detalle = mensajesError[event.error] || `Error de voz (${event.error}).`;
+                    estado.textContent = detalle;
+                    estado.className = "text-xs text-center text-rose-600 font-medium";
                     reject(event.error);
                 };
 
-                recognition.start();
+                recognition.onend = () => {
+                    avatar.classList.remove('listening');
+                    if (!resuelta && consultaActiva) {
+                        reject("no-speech");
+                    }
+                };
+
+                try {
+                    recognition.start();
+                } catch (err) {
+                    avatar.classList.remove('listening');
+                    estado.textContent = "No se pudo iniciar el micrófono.";
+                    estado.className = "text-xs text-center text-rose-600 font-medium";
+                    reject(err);
+                }
             });
         }
 
@@ -440,13 +472,15 @@
             consultaActiva = false;
             if (recognitionActual) {
                 try { recognitionActual.abort(); } catch (e) {}
+                recognitionActual = null;
             }
-            window.speechSynthesis.cancel();
+            if ('speechSynthesis' in window) window.speechSynthesis.cancel();
             resaltarCampo(null);
             document.getElementById('btnConsultaRapida').classList.remove('hidden');
             document.getElementById('btnCancelarConsulta').classList.add('hidden');
             document.getElementById('badgePaso').classList.add('hidden');
             document.getElementById('estadoMicro').textContent = "Consulta rápida detenida.";
+            document.getElementById('estadoMicro').className = "text-xs text-center text-slate-500";
         }
 
         async function iniciarConsultaRapida() {
