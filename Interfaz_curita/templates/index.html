@@ -28,7 +28,7 @@
 
     <!-- Navbar -->
     <nav class="bg-teal-600 text-white shadow-md">
-        <div class="max-w-6xl mx-auto px-4 py-4 flex justify-between items-center">
+        <div class="max-w-6xl mx-auto px-4 py-4 flex flex-wrap justify-between items-center gap-3">
             <div class="flex items-center space-x-3">
                 <div class="bg-white text-teal-600 font-bold rounded-xl p-2 text-xl shadow">🩹</div>
                 <div>
@@ -36,9 +36,14 @@
                     <p class="text-xs text-teal-100">Asistente Clínico Interactivo y Modelado Fisiológico</p>
                 </div>
             </div>
-            <button onclick="toggleVoz()" id="btnVozToggle" class="bg-teal-700 hover:bg-teal-800 px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 transition">
-                🔊 Voz Activada
-            </button>
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="enviarAlertaEmergencia()" id="btnEmergencia" class="bg-rose-600 hover:bg-rose-700 text-white font-semibold px-3.5 py-1.5 rounded-lg text-sm flex items-center gap-1.5 shadow transition">
+                    🚨 Ayuda de Emergencia
+                </button>
+                <button type="button" onclick="toggleVoz()" id="btnVozToggle" class="bg-teal-700 hover:bg-teal-800 px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 transition">
+                    🔊 Voz Activada
+                </button>
+            </div>
         </div>
     </nav>
 
@@ -46,7 +51,7 @@
 
         <!-- Sección Interacción con Curita y Formulario -->
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            
+
             <!-- Tarjeta del Asistente Curita -->
             <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex flex-col justify-between">
                 <div class="text-center space-y-4">
@@ -57,6 +62,7 @@
                     <div id="curitaMensaje" class="bg-teal-50 border border-teal-200 text-teal-900 rounded-xl p-4 text-sm leading-relaxed">
                         Bienvenido. Puedes llenar tus datos manualmente o iniciar una <strong>Consulta Rápida</strong> para que yo te haga las preguntas y llene todo por ti.
                     </div>
+                    <p id="estadoAlertaCuidador" class="text-xs font-medium text-slate-500 min-h-[1rem]"></p>
                 </div>
 
                 <div class="mt-6 space-y-2.5">
@@ -109,6 +115,32 @@
                             class="w-full rounded-xl border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-teal-500 transition">
                     </div>
 
+                    <!-- Contacto de Emergencia o Cuidador -->
+                    <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                        <p class="text-xs font-bold uppercase tracking-wider text-slate-600">Contacto de Emergencia o Cuidador</p>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <div>
+                                <label class="block text-xs font-medium text-slate-600 mb-1">Nombre del Cuidador</label>
+                                <input type="text" id="contactoNombre" placeholder="Ej. Ana López"
+                                    class="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 transition">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-slate-600 mb-1">Teléfono</label>
+                                <input type="text" id="contactoTelefono" placeholder="Ej. +525512345678"
+                                    class="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 transition">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-slate-600 mb-1">Correo Electrónico</label>
+                                <input type="email" id="contactoCorreo" placeholder="cuidador@correo.com"
+                                    class="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 transition">
+                            </div>
+                        </div>
+                        <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                            <input type="checkbox" id="notificarPrecaucion" class="rounded border-slate-300 text-teal-600 focus:ring-teal-500">
+                            Alertar también al cuidador si la medición cae en <strong>Precaución</strong> (requiere revisión)
+                        </label>
+                    </div>
+
                     <button type="submit" id="btnGuardar" class="w-full bg-slate-800 hover:bg-slate-900 text-white font-semibold py-3 rounded-xl shadow transition">
                         Guardar y Actualizar
                     </button>
@@ -152,7 +184,6 @@
         <div class="bg-white rounded-2xl shadow-sm border border-indigo-200 p-6 space-y-6">
             <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-2 border-b border-slate-100 pb-4">
                 <div>
-                    <span class="text-xs font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-md"></span>
                     <h3 class="text-lg font-bold text-slate-800 mt-1">Simulador Dinámico Glucosa-Insulina (Modelo Compartimental)</h3>
                     <p class="text-xs text-slate-500">Simulación numérica por Ecuaciones Diferenciales Ordinarias (EDO - Método de Euler, horizonte 4 horas)</p>
                 </div>
@@ -254,7 +285,63 @@
             "¡Hola! Recuerda que los pequeños hábitos diarios construyen grandes resultados. Estoy aquí para acompañarte en tu chequeo de hoy."
         ];
 
-        // Hablar con promesa para encadenar preguntas en la consulta rápida
+        function obtenerContactoEmergencia() {
+            return {
+                nombre: document.getElementById('contactoNombre').value.trim(),
+                telefono: document.getElementById('contactoTelefono').value.trim(),
+                correo: document.getElementById('contactoCorreo').value.trim()
+            };
+        }
+
+        function actualizarEstadoAlertaCuidador(alertaObj) {
+            const el = document.getElementById('estadoAlertaCuidador');
+            if (!alertaObj) {
+                el.textContent = '';
+                return;
+            }
+            if (alertaObj.enviada) {
+                el.className = "text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-1.5";
+                el.textContent = "🚨 Alerta notificada al contacto de emergencia.";
+            } else if (alertaObj.motivo === "cooldown_activo") {
+                el.className = "text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5";
+                el.textContent = "⏳ Alerta en espera de cooldown (ya se notificó recientemente).";
+            } else {
+                el.className = "text-xs text-slate-500";
+                el.textContent = "";
+            }
+        }
+
+        async function enviarAlertaEmergencia() {
+            const paciente = document.getElementById('paciente').value.trim() || 'Paciente';
+            const notas = document.getElementById('notas').value.trim();
+            const msgBox = document.getElementById('curitaMensaje');
+            const estadoEl = document.getElementById('estadoAlertaCuidador');
+
+            estadoEl.className = "text-xs font-semibold text-rose-700";
+            estadoEl.textContent = "Enviando alerta de emergencia...";
+
+            try {
+                const res = await fetch('/api/alerta-emergencia', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        paciente,
+                        motivo: notas || "El paciente presionó el botón de ayuda de emergencia en Curita.",
+                        contacto_emergencia: obtenerContactoEmergencia()
+                    })
+                });
+                const data = await res.json();
+
+                msgBox.textContent = data.mensaje || "Alerta procesada.";
+                msgBox.className = "rounded-xl p-4 text-sm leading-relaxed border bg-rose-50 border-rose-300 text-rose-900 font-medium";
+                estadoEl.textContent = data.mensaje || "Alerta procesada.";
+                hablarAsync(data.mensaje || "Alerta de emergencia enviada.");
+            } catch (err) {
+                estadoEl.textContent = "Error al enviar la alerta de emergencia.";
+                alert("Error de conexión al intentar enviar la alerta de emergencia.");
+            }
+        }
+
         function hablarAsync(texto) {
             const msgBox = document.getElementById('curitaMensaje');
             msgBox.textContent = texto;
@@ -291,7 +378,6 @@
             if (!vozActiva) window.speechSynthesis.cancel();
         }
 
-        // Escuchar una respuesta por micrófono
         function escucharRespuesta() {
             return new Promise((resolve, reject) => {
                 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -363,7 +449,6 @@
             document.getElementById('estadoMicro').textContent = "Consulta rápida detenida.";
         }
 
-        // Flujo completo de Consulta Rápida Guiada
         async function iniciarConsultaRapida() {
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
             if (!SpeechRecognition) {
@@ -377,43 +462,17 @@
             const badgePaso = document.getElementById('badgePaso');
             badgePaso.classList.remove('hidden');
 
-            // 1. Mensaje motivador inicial
             const fraseMotivadora = mensajesMotivadores[Math.floor(Math.random() * mensajesMotivadores.length)];
             badgePaso.textContent = "Bienvenida";
             await hablarAsync(fraseMotivadora);
             if (!consultaActiva) return;
 
             const preguntas = [
-                {
-                    paso: "Paso 1 de 5: Nombre",
-                    campo: "paciente",
-                    pregunta: "Para empezar, dime ¿cuál es tu nombre?",
-                    tipo: "texto"
-                },
-                {
-                    paso: "Paso 2 de 5: Glucosa",
-                    campo: "glucosa",
-                    pregunta: "¿Cuál es tu nivel de glucosa en miligramos por decilitro?",
-                    tipo: "numero"
-                },
-                {
-                    paso: "Paso 3 de 5: Presión Sistólica",
-                    campo: "sistolica",
-                    pregunta: "Ahora dime tu presión sistólica, es decir, el número alto.",
-                    tipo: "numero"
-                },
-                {
-                    paso: "Paso 4 de 5: Presión Diastólica",
-                    campo: "diastolica",
-                    pregunta: "¿Y cuál es tu presión diastólica, el número bajo?",
-                    tipo: "numero"
-                },
-                {
-                    paso: "Paso 5 de 5: Síntomas",
-                    campo: "notas",
-                    pregunta: "Por último, ¿cómo te sientes hoy o tienes algún síntoma que quieras anotar?",
-                    tipo: "texto"
-                }
+                { paso: "Paso 1 de 5: Nombre", campo: "paciente", pregunta: "Para empezar, dime ¿cuál es tu nombre?", tipo: "texto" },
+                { paso: "Paso 2 de 5: Glucosa", campo: "glucosa", pregunta: "¿Cuál es tu nivel de glucosa en miligramos por decilitro?", tipo: "numero" },
+                { paso: "Paso 3 de 5: Presión Sistólica", campo: "sistolica", pregunta: "Ahora dime tu presión sistólica, es decir, el número alto.", tipo: "numero" },
+                { paso: "Paso 4 de 5: Presión Diastólica", campo: "diastolica", pregunta: "¿Y cuál es tu presión diastólica, el número bajo?", tipo: "numero" },
+                { paso: "Paso 5 de 5: Síntomas", campo: "notas", pregunta: "Por último, ¿cómo te sientes hoy o tienes algún síntoma que quieras anotar?", tipo: "texto" }
             ];
 
             for (const item of preguntas) {
@@ -452,7 +511,6 @@
             resaltarCampo(null);
             if (!consultaActiva) return;
 
-            // Confirmación final por voz para guardar
             badgePaso.textContent = "Confirmación";
             await hablarAsync("Listo, ya llené todos tus datos en el formulario. ¿Quieres que los guarde ahora en tu historial? Di sí o guardar.");
             if (!consultaActiva) return;
@@ -470,7 +528,6 @@
             await hablarAsync("De acuerdo, dejé tus datos listos en el formulario por si quieres revisarlos antes de guardar.");
         }
 
-        // Enviar datos al backend
         document.getElementById('formMedicion').addEventListener('submit', async (e) => {
             e.preventDefault();
             const glucosaVal = parseFloat(document.getElementById('glucosa').value);
@@ -479,7 +536,9 @@
                 glucosa: glucosaVal,
                 sistolica: document.getElementById('sistolica').value,
                 diastolica: document.getElementById('diastolica').value,
-                notas: document.getElementById('notas').value
+                notas: document.getElementById('notas').value,
+                contacto_emergencia: obtenerContactoEmergencia(),
+                notificar_en_precaucion: document.getElementById('notificarPrecaucion').checked
             };
 
             try {
@@ -503,9 +562,9 @@
                     'bg-teal-50 border-teal-200 text-teal-900'
                 );
 
+                actualizarEstadoAlertaCuidador(data.alerta_cuidador);
                 hablarAsync(data.recomendacion);
 
-                // Sincronizar glucosa inicial del simulador con la nueva medición
                 if (!isNaN(glucosaVal) && glucosaVal >= 70 && glucosaVal <= 260) {
                     document.getElementById('simG0').value = Math.round(glucosaVal);
                     actualizarLabelsSim();
@@ -522,7 +581,6 @@
             }
         });
 
-        // Cargar KPIs, Gráficas y Tabla desde MongoDB
         async function cargarDashboard() {
             const res = await fetch('/api/dashboard');
             const data = await res.json();
@@ -581,7 +639,6 @@
                 return;
             }
 
-            // Inicializar simulador con última glucosa registrada
             const ultimoReg = data.registros[data.registros.length - 1];
             if (ultimoReg && ultimoReg.glucosa >= 70 && ultimoReg.glucosa <= 260) {
                 document.getElementById('simG0').value = Math.round(ultimoReg.glucosa);
@@ -608,7 +665,6 @@
             }).join('');
         }
 
-        // Funciones del Módulo de Modelado y Simulación
         function actualizarLabelsSim() {
             document.getElementById('valG0').textContent = document.getElementById('simG0').value + " mg/dL";
             document.getElementById('valCHO').textContent = document.getElementById('simCHO').value + " g";
@@ -620,10 +676,10 @@
 
         async function ejecutarSimulacion() {
             const payload = {
-                glucosa_inicial: document.getElementById('simG0').value,
-                carbohidratos: document.getElementById('simCHO').value,
-                sensibilidad: document.getElementById('simSens').value,
-                actividad: document.getElementById('simAct').value
+                glucosa_inicial: parseFloat(document.getElementById('simG0').value),
+                carbohidratos: parseFloat(document.getElementById('simCHO').value),
+                sensibilidad: parseFloat(document.getElementById('simSens').value),
+                actividad: parseFloat(document.getElementById('simAct').value)
             };
 
             const res = await fetch('/api/simular', {
@@ -633,8 +689,8 @@
             });
             const data = await res.json();
 
-            document.getElementById('simPico').textContent = data.pico_max + " mg/dL";
-            document.getElementById('simFinal').textContent = data.final_4h + " mg/dL";
+            document.getElementById('simPico').textContent = `${data.pico_max} mg/dL`;
+            document.getElementById('simFinal').textContent = `${data.final_4h} mg/dL`;
 
             if (chartSimulacionInstance) chartSimulacionInstance.destroy();
             chartSimulacionInstance = new Chart(document.getElementById('chartSimulacion'), {
@@ -643,17 +699,17 @@
                     labels: data.tiempos,
                     datasets: [
                         {
-                            label: 'Curva Simulada G(t) [mg/dL]',
+                            label: 'Glucosa Simulada (mg/dL)',
                             data: data.glucosa,
                             borderColor: '#4f46e5',
                             backgroundColor: 'rgba(79, 70, 229, 0.12)',
-                            tension: 0.35,
+                            tension: 0.3,
                             fill: true
                         },
                         {
-                            label: 'Referencia Basal (95 mg/dL)',
+                            label: 'Objetivo Basal (mg/dL)',
                             data: data.basal,
-                            borderColor: '#10b981',
+                            borderColor: '#0d9488',
                             borderDash: [6, 6],
                             pointRadius: 0
                         }
@@ -662,11 +718,8 @@
             });
         }
 
-        // Inicialización al abrir
-        (async () => {
-            await cargarDashboard();
-            await ejecutarSimulacion();
-        })();
+        actualizarLabelsSim();
+        cargarDashboard().then(() => ejecutarSimulacion());
     </script>
 </body>
 </html>
