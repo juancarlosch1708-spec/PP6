@@ -1,6 +1,10 @@
 import os
+import json
+import threading
+from urllib import request as urlrequest
+from urllib.error import URLError
 import certifi
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from flask import Flask, render_template, request, jsonify
 from pymongo import MongoClient
 from pymongo.server_api import ServerApi
@@ -9,10 +13,13 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 app = Flask(__name__, template_folder=os.path.join(BASE_DIR, "templates"))
 
 MONGO_URI = os.environ.get("MONGO_URI")
+ALERTA_WEBHOOK_URL = os.environ.get("ALERTA_WEBHOOK_URL")
+ALERTA_COOLDOWN_MIN = int(os.environ.get("ALERTA_COOLDOWN_MIN", "30"))
 
 client = None
 db = None
 registros_col = None
+alertas_col = None
 
 if MONGO_URI:
     client = MongoClient(
@@ -24,6 +31,7 @@ if MONGO_URI:
     )
     db = client["curita_db"]
     registros_col = db["mediciones"]
+    alertas_col = db["alertas_enviadas"]
 
 
 def evaluar_estado(glucosa, sistolica, diastolica):
@@ -56,6 +64,82 @@ def evaluar_estado(glucosa, sistolica, diastolica):
     return nivel, mensaje
 
 
+def _enviar_webhook_json(url, payload):
+    data = json.dumps(payload).encode("utf-8")
+    req = urlrequest.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlrequest.urlopen(req, timeout=8) as resp:
+            return 200 <= resp.status < 300
+    except URLError as exc:
+        print(f"[ALERTA] Error enviando webhook: {exc}")
+        return False
+
+
+def procesar_alerta_cuidador(
+    paciente,
+    nivel,
+    recomendacion,
+    glucosa,
+    sistolica,
+    diastolica,
+    contacto_emergencia=None,
+    notificar_en_precaucion=False,
+    ahora=None,
+):
+    """Notifica al contacto de emergencia o cuidador en estado grave o revisión."""
+    if nivel == "normal":
+        return {"enviada": False, "motivo": "estado_normal"}
+
+    if nivel == "precaucion" and not notificar_en_precaucion:
+        return {"enviada": False, "motivo": "precaucion_sin_alerta_inmediata"}
+
+    ahora = ahora or datetime.now(timezone.utc)
+    limite = ahora - timedelta(minutes=ALERTA_COOLDOWN_MIN)
+
+    if alertas_col is not None:
+        reciente = alertas_col.find_one({
+            "paciente": paciente,
+            "nivel": nivel,
+            "timestamp": {"$gte": limite},
+        })
+        if reciente:
+            return {"enviada": False, "motivo": "cooldown_activo"}
+
+    payload = {
+        "evento": "alerta_paciente",
+        "severidad": "GRAVE" if nivel == "peligro" else "REVISION",
+        "nivel": nivel,
+        "paciente": paciente,
+        "contacto_emergencia": contacto_emergencia or {},
+        "mediciones": {
+            "glucosa_mg_dl": glucosa,
+            "presion_sistolica_mmhg": sistolica,
+            "presion_diastolica_mmhg": diastolica,
+        },
+        "recomendacion": recomendacion,
+        "timestamp_utc": ahora.isoformat(),
+    }
+
+    if ALERTA_WEBHOOK_URL:
+        threading.Thread(target=_enviar_webhook_json, args=(ALERTA_WEBHOOK_URL, payload), daemon=True).start()
+
+    if alertas_col is not None:
+        alertas_col.insert_one({
+            "paciente": paciente,
+            "nivel": nivel,
+            "contacto_emergencia": contacto_emergencia or {},
+            "payload": payload,
+            "timestamp": ahora,
+        })
+
+    return {"enviada": True, "motivo": "alerta_programada"}
+
+
 @app.route("/")
 def index():
     return render_template("index.html")
@@ -66,13 +150,15 @@ def registrar_medicion():
     if registros_col is None:
         return jsonify({"error": "Base de datos no configurada. Revisa MONGO_URI en Render."}), 500
 
-    data = request.get_json()
+    data = request.get_json() or {}
     try:
         paciente = data.get("paciente", "Paciente").strip() or "Paciente"
         glucosa = float(data.get("glucosa"))
         sistolica = int(data.get("sistolica"))
         diastolica = int(data.get("diastolica"))
         notas = data.get("notas", "").strip()
+        contacto_emergencia = data.get("contacto_emergencia")
+        notificar_en_precaucion = bool(data.get("notificar_en_precaucion", False))
     except (TypeError, ValueError):
         return jsonify({"error": "Por favor ingresa valores numéricos válidos."}), 400
 
@@ -93,10 +179,23 @@ def registrar_medicion():
 
     registros_col.insert_one(documento)
 
+    alerta_resultado = procesar_alerta_cuidador(
+        paciente=paciente,
+        nivel=nivel,
+        recomendacion=recomendacion,
+        glucosa=glucosa,
+        sistolica=sistolica,
+        diastolica=diastolica,
+        contacto_emergencia=contacto_emergencia,
+        notificar_en_precaucion=notificar_en_precaucion,
+        ahora=ahora,
+    )
+
     return jsonify({
         "status": "ok",
         "nivel": nivel,
         "recomendacion": recomendacion,
+        "alerta_cuidador": alerta_resultado,
     })
 
 
