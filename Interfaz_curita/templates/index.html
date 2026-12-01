@@ -285,6 +285,27 @@
             "¡Hola! Recuerda que los pequeños hábitos diarios construyen grandes resultados. Estoy aquí para acompañarte en tu chequeo de hoy."
         ];
 
+        function escaparHTML(texto) {
+            return String(texto ?? "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        function aplicarEstiloRespuesta(nivel) {
+            const msgBox = document.getElementById('curitaMensaje');
+            msgBox.className = "rounded-xl p-4 text-sm leading-relaxed border transition";
+            if (nivel === "peligro") {
+                msgBox.classList.add("bg-rose-50", "border-rose-300", "text-rose-900", "font-medium");
+            } else if (nivel === "precaucion") {
+                msgBox.classList.add("bg-amber-50", "border-amber-300", "text-amber-900", "font-medium");
+            } else {
+                msgBox.classList.add("bg-teal-50", "border-teal-200", "text-teal-900");
+            }
+        }
+
         function obtenerContactoEmergencia() {
             return {
                 nombre: document.getElementById('contactoNombre').value.trim(),
@@ -297,6 +318,7 @@
             const el = document.getElementById('estadoAlertaCuidador');
             if (!alertaObj) {
                 el.textContent = '';
+                el.className = "text-xs font-medium text-slate-500 min-h-[1rem]";
                 return;
             }
             if (alertaObj.enviada) {
@@ -306,8 +328,8 @@
                 el.className = "text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5";
                 el.textContent = "⏳ Alerta en espera de cooldown (ya se notificó recientemente).";
             } else {
-                el.className = "text-xs text-slate-500";
                 el.textContent = "";
+                el.className = "text-xs font-medium text-slate-500 min-h-[1rem]";
             }
         }
 
@@ -316,7 +338,9 @@
             const notas = document.getElementById('notas').value.trim();
             const msgBox = document.getElementById('curitaMensaje');
             const estadoEl = document.getElementById('estadoAlertaCuidador');
+            const btnEmergencia = document.getElementById('btnEmergencia');
 
+            btnEmergencia.disabled = true;
             estadoEl.className = "text-xs font-semibold text-rose-700";
             estadoEl.textContent = "Enviando alerta de emergencia...";
 
@@ -333,12 +357,17 @@
                 const data = await res.json();
 
                 msgBox.textContent = data.mensaje || "Alerta procesada.";
-                msgBox.className = "rounded-xl p-4 text-sm leading-relaxed border bg-rose-50 border-rose-300 text-rose-900 font-medium";
+                aplicarEstiloRespuesta("peligro");
+                estadoEl.className = "text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-1.5";
                 estadoEl.textContent = data.mensaje || "Alerta procesada.";
-                hablarAsync(data.mensaje || "Alerta de emergencia enviada.");
+                await hablarAsync(data.mensaje || "Alerta de emergencia enviada.");
             } catch (err) {
+                estadoEl.className = "text-xs font-semibold text-rose-700";
                 estadoEl.textContent = "Error al enviar la alerta de emergencia.";
-                alert("Error de conexión al intentar enviar la alerta de emergencia.");
+                msgBox.textContent = "No se pudo contactar con el servidor para enviar la alerta de emergencia.";
+                aplicarEstiloRespuesta("peligro");
+            } finally {
+                btnEmergencia.disabled = false;
             }
         }
 
@@ -348,26 +377,45 @@
 
             return new Promise((resolve) => {
                 if (!vozActiva || !('speechSynthesis' in window)) {
-                    setTimeout(resolve, 1200);
+                    setTimeout(resolve, Math.min(2500, Math.max(900, texto.length * 40)));
                     return;
                 }
-                window.speechSynthesis.cancel();
+
+                try {
+                    window.speechSynthesis.cancel();
+                } catch (e) {}
+
                 const utterance = new SpeechSynthesisUtterance(texto);
                 utterance.lang = 'es-MX';
-                utterance.rate = 1.03;
+                utterance.rate = 1.02;
+
+                const vocesEs = window.speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith('es'));
+                if (vocesEs.length > 0) {
+                    utterance.voice = vocesEs.find(v => v.lang.toLowerCase().includes('mx')) || vocesEs[0];
+                }
 
                 const avatar = document.getElementById('avatarBox');
-                utterance.onstart = () => avatar.classList.add('speaking');
-                utterance.onend = () => {
+                let finalizado = false;
+
+                const terminar = () => {
+                    if (finalizado) return;
+                    finalizado = true;
+                    clearTimeout(watchdog);
                     avatar.classList.remove('speaking');
-                    resolve();
-                };
-                utterance.onerror = () => {
-                    avatar.classList.remove('speaking');
-                    resolve();
+                    setTimeout(resolve, 180);
                 };
 
-                window.speechSynthesis.speak(utterance);
+                const watchdog = setTimeout(terminar, Math.max(3500, texto.length * 95));
+
+                utterance.onstart = () => avatar.classList.add('speaking');
+                utterance.onend = terminar;
+                utterance.onerror = terminar;
+
+                try {
+                    window.speechSynthesis.speak(utterance);
+                } catch (err) {
+                    terminar();
+                }
             });
         }
 
@@ -375,23 +423,27 @@
             vozActiva = !vozActiva;
             const btn = document.getElementById('btnVozToggle');
             btn.textContent = vozActiva ? '🔊 Voz Activada' : '🔇 Voz Silenciada';
-            if (!vozActiva && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+            if (!vozActiva && 'speechSynthesis' in window) {
+                try { window.speechSynthesis.cancel(); } catch (e) {}
+                document.getElementById('avatarBox').classList.remove('speaking');
+            }
         }
 
-        function escucharRespuesta() {
+        function escucharRespuesta(timeoutMs = 8000) {
             return new Promise((resolve, reject) => {
                 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
                 if (!SpeechRecognition) {
-                    reject("Tu navegador no soporta reconocimiento de voz. Usa Chrome o Edge.");
+                    reject({ code: "unsupported", message: "Tu navegador no soporta reconocimiento de voz. Usa Chrome o Edge." });
                     return;
                 }
 
                 if ('speechSynthesis' in window) {
-                    window.speechSynthesis.cancel();
+                    try { window.speechSynthesis.cancel(); } catch (e) {}
                 }
 
                 if (recognitionActual) {
                     try { recognitionActual.abort(); } catch (e) {}
+                    recognitionActual = null;
                 }
 
                 const recognition = new SpeechRecognition();
@@ -403,58 +455,142 @@
                 const estado = document.getElementById('estadoMicro');
                 const avatar = document.getElementById('avatarBox');
                 let resuelta = false;
+                let timerSilencio = null;
+
+                const limpiar = () => {
+                    clearTimeout(timerSilencio);
+                    avatar.classList.remove('listening');
+                    if (recognitionActual === recognition) {
+                        recognitionActual = null;
+                    }
+                };
+
+                const rechazarUnaVez = (code, message) => {
+                    if (resuelta || !consultaActiva) return;
+                    resuelta = true;
+                    limpiar();
+                    estado.textContent = message;
+                    estado.className = "text-xs text-center text-rose-600 font-medium";
+                    reject({ code, message });
+                };
 
                 recognition.onstart = () => {
+                    if (!consultaActiva) {
+                        try { recognition.abort(); } catch (e) {}
+                        return;
+                    }
                     estado.textContent = "🎙️ Escuchando tu respuesta...";
                     estado.className = "text-xs text-center text-rose-600 font-bold";
                     avatar.classList.add('listening');
+
+                    timerSilencio = setTimeout(() => {
+                        try { recognition.stop(); } catch (e) {}
+                        rechazarUnaVez("no-speech", "No escuché respuesta a tiempo. Intenta hablar más cerca o escribe el dato.");
+                    }, timeoutMs);
                 };
 
                 recognition.onresult = (event) => {
+                    if (resuelta) return;
                     resuelta = true;
+                    limpiar();
                     const transcripcion = event.results[0][0].transcript.trim();
-                    avatar.classList.remove('listening');
                     estado.textContent = `Escuché: "${transcripcion}"`;
                     estado.className = "text-xs text-center text-teal-700 font-medium";
                     resolve(transcripcion);
                 };
 
                 recognition.onerror = (event) => {
-                    if (resuelta) return;
-                    avatar.classList.remove('listening');
                     const mensajesError = {
                         "no-speech": "No detecté voz. Intenta hablar un poco más cerca del micrófono.",
                         "audio-capture": "No se encontró un micrófono disponible.",
-                        "not-allowed": "Permiso de micrófono denegado en el navegador.",
-                        "network": "Error de red con el servicio de reconocimiento de voz."
+                        "not-allowed": "Permiso de micrófono denegado. Revisa los permisos del navegador o usa HTTPS/localhost.",
+                        "network": "Error de red con el servicio de voz. Verifica tu conexión o completa el campo manualmente.",
+                        "aborted": "Escucha cancelada."
                     };
                     const detalle = mensajesError[event.error] || `Error de voz (${event.error}).`;
-                    estado.textContent = detalle;
-                    estado.className = "text-xs text-center text-rose-600 font-medium";
-                    reject(event.error);
+                    rechazarUnaVez(event.error, detalle);
                 };
 
                 recognition.onend = () => {
-                    avatar.classList.remove('listening');
+                    limpiar();
                     if (!resuelta && consultaActiva) {
-                        reject("no-speech");
+                        rechazarUnaVez("no-speech", "No se captó voz. Intentaremos repetir o continuar.");
                     }
                 };
 
                 try {
                     recognition.start();
                 } catch (err) {
-                    avatar.classList.remove('listening');
-                    estado.textContent = "No se pudo iniciar el micrófono.";
-                    estado.className = "text-xs text-center text-rose-600 font-medium";
-                    reject(err);
+                    rechazarUnaVez("start-error", "No se pudo iniciar el micrófono. Verifica si está en uso o llena el campo manualmente.");
                 }
             });
         }
 
+        function convertirPalabrasANumero(textoLimpio) {
+            const unidades = {
+                cero: 0, uno: 1, una: 1, un: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5,
+                seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12,
+                trece: 13, catorce: 14, quince: 15, dieciseis: 16, dieciséis: 16,
+                diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20,
+                veintiuno: 21, veintiuna: 21, veintidos: 22, veintidós: 22,
+                veintitres: 23, veintitrés: 23, veinticuatro: 24, veinticinco: 25,
+                veintiseis: 26, veintiséis: 26, veintisiete: 27, veintiocho: 28, veintinueve: 29
+            };
+            const decenas = {
+                treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60,
+                setenta: 70, ochenta: 80, noventa: 90
+            };
+            const centenas = {
+                cien: 100, ciento: 100, doscientos: 200, doscientas: 200,
+                trescientos: 300, trescientas: 300, cuatrocientos: 400, cuatrocientas: 400,
+                quinientos: 500, quinientas: 500, seiscientos: 600, seiscientas: 600,
+                setecientos: 700, setecientas: 700, ochocientos: 800, ochocientas: 800,
+                novecientos: 900, novecientas: 900
+            };
+
+            const partes = textoLimpio.split(/\s+(?:punto|coma|con)\s+/i);
+            const parsearEntero = (segmento) => {
+                const tokens = segmento.toLowerCase().replace(/[^a-záéíóúñ\s]/g, " ").trim().split(/\s+/).filter(Boolean);
+                let total = 0;
+                let encontrado = false;
+                for (const tok of tokens) {
+                    if (tok === "y") continue;
+                    if (unidades[tok] !== undefined) {
+                        total += unidades[tok];
+                        encontrado = true;
+                    } else if (decenas[tok] !== undefined) {
+                        total += decenas[tok];
+                        encontrado = true;
+                    } else if (centenas[tok] !== undefined) {
+                        total += centenas[tok];
+                        encontrado = true;
+                    }
+                }
+                return encontrado ? total : null;
+            };
+
+            const entero = parsearEntero(partes[0] || "");
+            if (entero === null) return null;
+
+            if (partes.length > 1) {
+                const decimalEntero = parsearEntero(partes[1]);
+                if (decimalEntero !== null) {
+                    const divisor = Math.pow(10, String(decimalEntero).length);
+                    return entero + (decimalEntero / divisor);
+                }
+            }
+            return entero;
+        }
+
         function extraerNumero(texto) {
-            const match = texto.replace(',', '.').match(/\d+(\.\d+)?/);
-            return match ? parseFloat(match[0]) : null;
+            if (!texto) return null;
+            const normalizado = texto.replace(/(\d),(\d)/g, "$1.$2");
+            const match = normalizado.match(/\d+(\.\d+)?/);
+            if (match) {
+                const val = parseFloat(match[0]);
+                return Number.isFinite(val) ? val : null;
+            }
+            return convertirPalabrasANumero(normalizado);
         }
 
         function resaltarCampo(idCampo) {
@@ -463,8 +599,11 @@
             });
             if (idCampo) {
                 const el = document.getElementById(idCampo);
-                el.classList.add('ring-2', 'ring-indigo-500', 'bg-indigo-50');
-                el.focus();
+                if (el) {
+                    el.classList.add('ring-2', 'ring-indigo-500', 'bg-indigo-50');
+                    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    el.focus();
+                }
             }
         }
 
@@ -474,7 +613,10 @@
                 try { recognitionActual.abort(); } catch (e) {}
                 recognitionActual = null;
             }
-            if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+            if ('speechSynthesis' in window) {
+                try { window.speechSynthesis.cancel(); } catch (e) {}
+            }
+            document.getElementById('avatarBox').classList.remove('listening', 'speaking');
             resaltarCampo(null);
             document.getElementById('btnConsultaRapida').classList.remove('hidden');
             document.getElementById('btnCancelarConsulta').classList.add('hidden');
@@ -486,7 +628,7 @@
         async function iniciarConsultaRapida() {
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
             if (!SpeechRecognition) {
-                alert("Para la consulta rápida por voz necesitas usar Google Chrome o Microsoft Edge.");
+                await hablarAsync("Tu navegador no soporta reconocimiento de voz. Puedes completar el formulario manualmente y presionar Guardar.");
                 return;
             }
 
@@ -495,6 +637,7 @@
             document.getElementById('btnCancelarConsulta').classList.remove('hidden');
             const badgePaso = document.getElementById('badgePaso');
             badgePaso.classList.remove('hidden');
+            aplicarEstiloRespuesta("normal");
 
             const fraseMotivadora = mensajesMotivadores[Math.floor(Math.random() * mensajesMotivadores.length)];
             badgePaso.textContent = "Bienvenida";
@@ -518,14 +661,21 @@
                 let intentos = 0;
 
                 while (!respondido && intentos < 2 && consultaActiva) {
-                    await hablarAsync(intentos === 0 ? item.pregunta : "No logré entender el dato. Por favor repítelo.");
+                    const textoPregunta = intentos === 0
+                        ? item.pregunta
+                        : (item.tipo === "numero"
+                            ? "No logré entender el número. Por favor dilo de nuevo o escríbelo en el campo."
+                            : "No logré escucharte bien. Por favor repítelo.");
+                    await hablarAsync(textoPregunta);
                     if (!consultaActiva) return;
 
                     try {
-                        const respuesta = await escucharRespuesta();
+                        const respuesta = await escucharRespuesta(8000);
+                        if (!consultaActiva) return;
+
                         if (item.tipo === "numero") {
                             const num = extraerNumero(respuesta);
-                            if (num !== null) {
+                            if (num !== null && num > 0) {
                                 document.getElementById(item.campo).value = num;
                                 respondido = true;
                             } else {
@@ -537,6 +687,11 @@
                             respondido = true;
                         }
                     } catch (err) {
+                        if (err && (err.code === "not-allowed" || err.code === "audio-capture" || err.code === "unsupported")) {
+                            cancelarConsultaRapida();
+                            await hablarAsync(`${err.message} Puedes llenar los campos manualmente y guardar.`);
+                            return;
+                        }
                         intentos++;
                     }
                 }
@@ -546,12 +701,19 @@
             if (!consultaActiva) return;
 
             badgePaso.textContent = "Confirmación";
-            await hablarAsync("Listo, ya llené todos tus datos en el formulario. ¿Quieres que los guarde ahora en tu historial? Di sí o guardar.");
+            await hablarAsync("Listo, terminamos las preguntas. ¿Quieres que guarde tus datos ahora? Di sí o guardar.");
             if (!consultaActiva) return;
 
             try {
-                const confirmacion = (await escucharRespuesta()).toLowerCase();
-                if (confirmacion.includes("sí") || confirmacion.includes("si") || confirmacion.includes("guardar") || confirmacion.includes("claro") || confirmacion.includes("adelante")) {
+                const confirmacion = (await escucharRespuesta(7000)).toLowerCase();
+                if (!consultaActiva) return;
+                if (
+                    confirmacion.includes("sí") ||
+                    confirmacion.includes("si") ||
+                    confirmacion.includes("guardar") ||
+                    confirmacion.includes("claro") ||
+                    confirmacion.includes("adelante")
+                ) {
                     cancelarConsultaRapida();
                     document.getElementById('formMedicion').requestSubmit();
                     return;
@@ -559,21 +721,33 @@
             } catch (e) {}
 
             cancelarConsultaRapida();
-            await hablarAsync("De acuerdo, dejé tus datos listos en el formulario por si quieres revisarlos antes de guardar.");
+            await hablarAsync("De acuerdo, dejé tus datos listos en el formulario para que los revises cuando gustes.");
         }
 
         document.getElementById('formMedicion').addEventListener('submit', async (e) => {
             e.preventDefault();
+            const btnGuardar = document.getElementById('btnGuardar');
             const glucosaVal = parseFloat(document.getElementById('glucosa').value);
+            const sistolicaVal = parseInt(document.getElementById('sistolica').value, 10);
+            const diastolicaVal = parseInt(document.getElementById('diastolica').value, 10);
+
+            if (Number.isNaN(glucosaVal) || Number.isNaN(sistolicaVal) || Number.isNaN(diastolicaVal)) {
+                await hablarAsync("Por favor verifica que glucosa y presión arterial tengan números válidos.");
+                return;
+            }
+
             const payload = {
-                paciente: document.getElementById('paciente').value,
+                paciente: document.getElementById('paciente').value.trim() || "Paciente",
                 glucosa: glucosaVal,
-                sistolica: document.getElementById('sistolica').value,
-                diastolica: document.getElementById('diastolica').value,
-                notas: document.getElementById('notas').value,
+                sistolica: sistolicaVal,
+                diastolica: diastolicaVal,
+                notas: document.getElementById('notas').value.trim(),
                 contacto_emergencia: obtenerContactoEmergencia(),
                 notificar_en_precaucion: document.getElementById('notificarPrecaucion').checked
             };
+
+            btnGuardar.disabled = true;
+            btnGuardar.textContent = "Guardando...";
 
             try {
                 const res = await fetch('/api/registrar', {
@@ -583,129 +757,147 @@
                 });
                 const data = await res.json();
 
-                if (!res.ok) {
-                    alert(data.error || "Error al guardar");
+                if (!res.ok || data.error) {
+                    aplicarEstiloRespuesta("peligro");
+                    await hablarAsync(data.error || "Hubo un problema al guardar la medición.");
                     return;
                 }
 
-                const msgBox = document.getElementById('curitaMensaje');
-                msgBox.textContent = data.recomendacion;
-                msgBox.className = "rounded-xl p-4 text-sm leading-relaxed border " + (
-                    data.nivel === 'peligro' ? 'bg-rose-50 border-rose-300 text-rose-900' :
-                    data.nivel === 'precaucion' ? 'bg-amber-50 border-amber-300 text-amber-900' :
-                    'bg-teal-50 border-teal-200 text-teal-900'
-                );
-
+                aplicarEstiloRespuesta(data.nivel);
                 actualizarEstadoAlertaCuidador(data.alerta_cuidador);
-                hablarAsync(data.recomendacion);
 
-                if (!isNaN(glucosaVal) && glucosaVal >= 70 && glucosaVal <= 260) {
-                    document.getElementById('simG0').value = Math.round(glucosaVal);
+                const sliderG0 = document.getElementById('simG0');
+                if (sliderG0 && glucosaVal >= 70 && glucosaVal <= 260) {
+                    sliderG0.value = Math.round(glucosaVal);
                     actualizarLabelsSim();
-                    ejecutarSimulacion();
                 }
 
-                document.getElementById('glucosa').value = '';
-                document.getElementById('sistolica').value = '';
-                document.getElementById('diastolica').value = '';
-                document.getElementById('notas').value = '';
                 await cargarDashboard();
+                await hablarAsync(data.recomendacion || "Medición registrada correctamente.");
             } catch (err) {
-                alert("Error de conexión con el servidor.");
+                aplicarEstiloRespuesta("peligro");
+                await hablarAsync("Error de conexión al guardar la medición en el servidor.");
+            } finally {
+                btnGuardar.disabled = false;
+                btnGuardar.textContent = "Guardar y Actualizar";
             }
         });
 
-        async function cargarDashboard() {
-            const res = await fetch('/api/dashboard');
-            const data = await res.json();
+        function renderizarGraficasHistoricas(registros) {
+            const etiquetas = registros.map(r => r.fecha || "");
+            const datosGlucosa = registros.map(r => r.glucosa);
+            const datosSistolica = registros.map(r => r.sistolica);
+            const datosDiastolica = registros.map(r => r.diastolica);
 
-            document.getElementById('kpiTotal').textContent = data.total;
-            document.getElementById('kpiGlucosa').textContent = data.promedios.glucosa;
-            document.getElementById('kpiSistolica').textContent = data.promedios.sistolica;
-            document.getElementById('kpiDiastolica').textContent = data.promedios.diastolica;
-
-            const fechas = data.registros.map(r => r.fecha);
-            const glucosas = data.registros.map(r => r.glucosa);
-            const sistolicas = data.registros.map(r => r.sistolica);
-            const diastolicas = data.registros.map(r => r.diastolica);
-
+            const ctxGlucosa = document.getElementById('chartGlucosa').getContext('2d');
             if (chartGlucosaInstance) chartGlucosaInstance.destroy();
-            chartGlucosaInstance = new Chart(document.getElementById('chartGlucosa'), {
+            chartGlucosaInstance = new Chart(ctxGlucosa, {
                 type: 'line',
                 data: {
-                    labels: fechas,
+                    labels: etiquetas,
                     datasets: [{
                         label: 'Glucosa (mg/dL)',
-                        data: glucosas,
+                        data: datosGlucosa,
                         borderColor: '#d97706',
-                        backgroundColor: 'rgba(217, 119, 6, 0.1)',
+                        backgroundColor: 'rgba(217, 119, 6, 0.12)',
                         tension: 0.3,
                         fill: true
                     }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: { legend: { display: true } },
+                    scales: { y: { beginAtZero: false } }
                 }
             });
 
+            const ctxPresion = document.getElementById('chartPresion').getContext('2d');
             if (chartPresionInstance) chartPresionInstance.destroy();
-            chartPresionInstance = new Chart(document.getElementById('chartPresion'), {
+            chartPresionInstance = new Chart(ctxPresion, {
                 type: 'line',
                 data: {
-                    labels: fechas,
+                    labels: etiquetas,
                     datasets: [
                         {
                             label: 'Sistólica (mmHg)',
-                            data: sistolicas,
+                            data: datosSistolica,
                             borderColor: '#e11d48',
+                            backgroundColor: 'rgba(225, 29, 72, 0.08)',
                             tension: 0.3
                         },
                         {
                             label: 'Diastólica (mmHg)',
-                            data: diastolicas,
+                            data: datosDiastolica,
                             borderColor: '#0284c7',
+                            backgroundColor: 'rgba(2, 132, 199, 0.08)',
                             tension: 0.3
                         }
                     ]
+                },
+                options: {
+                    responsive: true,
+                    plugins: { legend: { display: true } },
+                    scales: { y: { beginAtZero: false } }
                 }
             });
+        }
 
+        function renderizarTablaHistorial(registros) {
             const tbody = document.getElementById('tablaHistorial');
-            if (data.registros.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="6" class="py-4 px-4 text-center text-slate-400">Aún no hay registros guardados.</td></tr>';
+            if (!registros || registros.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="6" class="py-4 px-4 text-center text-slate-400">Aún no hay mediciones registradas.</td></tr>';
                 return;
             }
 
-            const ultimoReg = data.registros[data.registros.length - 1];
-            if (ultimoReg && ultimoReg.glucosa >= 70 && ultimoReg.glucosa <= 260) {
-                document.getElementById('simG0').value = Math.round(ultimoReg.glucosa);
-                actualizarLabelsSim();
+            const badges = {
+                normal: '<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">Normal</span>',
+                precaucion: '<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">Precaución</span>',
+                peligro: '<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">Peligro</span>'
+            };
+
+            const invertidos = [...registros].reverse();
+            tbody.innerHTML = invertidos.map(r => `
+                <tr class="hover:bg-slate-50">
+                    <td class="py-3 px-4 text-slate-600 whitespace-nowrap">${escaparHTML(r.fecha)}</td>
+                    <td class="py-3 px-4 font-medium text-slate-800">${escaparHTML(r.paciente)}</td>
+                    <td class="py-3 px-4 font-semibold text-amber-700">${escaparHTML(r.glucosa)} mg/dL</td>
+                    <td class="py-3 px-4 text-slate-700">${escaparHTML(r.sistolica)}/${escaparHTML(r.diastolica)} mmHg</td>
+                    <td class="py-3 px-4">${badges[r.nivel] || badges.normal}</td>
+                    <td class="py-3 px-4 text-slate-600">${escaparHTML(r.notas || "-")}</td>
+                </tr>
+            `).join("");
+        }
+
+        async function cargarDashboard() {
+            try {
+                const res = await fetch('/api/dashboard');
+                const data = await res.json();
+
+                const promedios = data.promedios || { glucosa: 0, sistolica: 0, diastolica: 0 };
+                document.getElementById('kpiTotal').textContent = data.total ?? 0;
+                document.getElementById('kpiGlucosa').textContent = promedios.glucosa ?? 0;
+                document.getElementById('kpiSistolica').textContent = promedios.sistolica ?? 0;
+                document.getElementById('kpiDiastolica').textContent = promedios.diastolica ?? 0;
+
+                const registros = data.registros || [];
+                renderizarGraficasHistoricas(registros);
+                renderizarTablaHistorial(registros);
+            } catch (err) {
+                document.getElementById('tablaHistorial').innerHTML =
+                    '<tr><td colspan="6" class="py-4 px-4 text-center text-rose-500">No se pudo cargar el historial.</td></tr>';
             }
-
-            tbody.innerHTML = [...data.registros].reverse().map(r => {
-                const badge = r.nivel === 'peligro'
-                    ? '<span class="px-2 py-1 text-xs rounded-full bg-rose-100 text-rose-700 font-semibold">Alerta</span>'
-                    : r.nivel === 'precaucion'
-                    ? '<span class="px-2 py-1 text-xs rounded-full bg-amber-100 text-amber-700 font-semibold">Precaución</span>'
-                    : '<span class="px-2 py-1 text-xs rounded-full bg-emerald-100 text-emerald-700 font-semibold">Estable</span>';
-
-                return `
-                    <tr class="hover:bg-slate-50">
-                        <td class="py-3 px-4 text-slate-500">${r.fecha}</td>
-                        <td class="py-3 px-4 font-medium">${r.paciente}</td>
-                        <td class="py-3 px-4 font-semibold text-amber-700">${r.glucosa} mg/dL</td>
-                        <td class="py-3 px-4 font-semibold text-slate-700">${r.sistolica}/${r.diastolica} mmHg</td>
-                        <td class="py-3 px-4">${badge}</td>
-                        <td class="py-3 px-4 text-slate-500">${r.notas || '-'}</td>
-                    </tr>
-                `;
-            }).join('');
         }
 
         function actualizarLabelsSim() {
-            document.getElementById('valG0').textContent = document.getElementById('simG0').value + " mg/dL";
-            document.getElementById('valCHO').textContent = document.getElementById('simCHO').value + " g";
-            const sens = parseFloat(document.getElementById('simSens').value);
-            const etiquetaSens = sens < 0.8 ? " (Resistencia)" : sens > 1.2 ? " (Alta)" : " (Normal)";
-            document.getElementById('valSens').textContent = sens.toFixed(1) + "x" + etiquetaSens;
-            document.getElementById('valAct').textContent = document.getElementById('simAct').value + " min";
+            const g0 = document.getElementById('simG0').value;
+            const cho = document.getElementById('simCHO').value;
+            const sens = parseFloat(document.getElementById('simSens').value).toFixed(1);
+            const act = document.getElementById('simAct').value;
+
+            document.getElementById('valG0').textContent = `${g0} mg/dL`;
+            document.getElementById('valCHO').textContent = `${cho} g`;
+            document.getElementById('valSens').textContent = `${sens}x`;
+            document.getElementById('valAct').textContent = `${act} min`;
         }
 
         async function ejecutarSimulacion() {
@@ -716,44 +908,12 @@
                 actividad: parseFloat(document.getElementById('simAct').value)
             };
 
-            const res = await fetch('/api/simular', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-            const data = await res.json();
+            try {
+                const res = await fetch('/api/simular', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
 
-            document.getElementById('simPico').textContent = `${data.pico_max} mg/dL`;
-            document.getElementById('simFinal').textContent = `${data.final_4h} mg/dL`;
-
-            if (chartSimulacionInstance) chartSimulacionInstance.destroy();
-            chartSimulacionInstance = new Chart(document.getElementById('chartSimulacion'), {
-                type: 'line',
-                data: {
-                    labels: data.tiempos,
-                    datasets: [
-                        {
-                            label: 'Glucosa Simulada (mg/dL)',
-                            data: data.glucosa,
-                            borderColor: '#4f46e5',
-                            backgroundColor: 'rgba(79, 70, 229, 0.12)',
-                            tension: 0.3,
-                            fill: true
-                        },
-                        {
-                            label: 'Objetivo Basal (mg/dL)',
-                            data: data.basal,
-                            borderColor: '#0d9488',
-                            borderDash: [6, 6],
-                            pointRadius: 0
-                        }
-                    ]
-                }
-            });
-        }
-
-        actualizarLabelsSim();
-        cargarDashboard().then(() => ejecutarSimulacion());
-    </script>
-</body>
-</html>
+                document.getElementById('simPico').textContent
