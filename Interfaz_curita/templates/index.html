@@ -244,31 +244,16 @@
             </div>
         </div>
 
-        <!-- Tabla de Historial Reciente -->
-        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-            <div class="px-6 py-4 border-b border-slate-200 flex justify-between items-center">
-                <h3 class="text-base font-bold text-slate-800">Últimos Registros en MongoDB</h3>
-                <span class="text-xs text-slate-400">Actualización automática</span>
+       <!-- Aviso de Privacidad (en lugar de Últimos Registros en MongoDB) -->
+        <div class="bg-white rounded-2xl shadow-sm border border-teal-200 p-6">
+            <div class="flex items-center gap-3 mb-2">
+                <span class="bg-teal-100 text-teal-700 rounded-xl p-2 text-lg">🔒</span>
+                <h3 class="text-base font-bold text-slate-800">Aviso de Privacidad</h3>
             </div>
-            <div class="overflow-x-auto">
-                <table class="w-full text-left border-collapse text-sm">
-                    <thead>
-                        <tr class="bg-slate-50 text-slate-600 border-b border-slate-200">
-                            <th class="py-3 px-4">Fecha (UTC)</th>
-                            <th class="py-3 px-4">Paciente</th>
-                            <th class="py-3 px-4">Glucosa</th>
-                            <th class="py-3 px-4">Presión (Sis/Dia)</th>
-                            <th class="py-3 px-4">Estado</th>
-                            <th class="py-3 px-4">Notas</th>
-                        </tr>
-                    </thead>
-                    <tbody id="tablaHistorial" class="divide-y divide-slate-100">
-                        <tr><td colspan="6" class="py-4 px-4 text-center text-slate-400">Cargando datos...</td></tr>
-                    </tbody>
-                </table>
-            </div>
+            <p class="text-sm text-slate-700 leading-relaxed">
+                Sus datos y mediciones de salud no se muestran en esta tabla pública para proteger su privacidad. Toda la información registrada se encuentra resguardada en la nube de <strong>MongoDB Atlas</strong> y se utiliza únicamente para el seguimiento orientativo de su bienestar y el envío de alertas a su contacto o cuidador autorizado.
+            </p>
         </div>
-
     </main>
 
     <script>
