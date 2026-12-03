@@ -600,88 +600,104 @@
             }
         });
 
-        async function cargarDashboard() {
+async function cargarDashboard() {
             const res = await fetch('/api/dashboard');
             const data = await res.json();
 
-            document.getElementById('kpiTotal').textContent = data.total;
-            document.getElementById('kpiGlucosa').textContent = data.promedios.glucosa;
-            document.getElementById('kpiSistolica').textContent = data.promedios.sistolica;
-            document.getElementById('kpiDiastolica').textContent = data.promedios.diastolica;
+            const kpiTotal = document.getElementById('kpiTotal');
+            const kpiGlucosa = document.getElementById('kpiGlucosa');
+            const kpiSistolica = document.getElementById('kpiSistolica');
+            const kpiDiastolica = document.getElementById('kpiDiastolica');
+
+            if (kpiTotal) kpiTotal.textContent = data.total;
+            if (kpiGlucosa) kpiGlucosa.textContent = data.promedios.glucosa;
+            if (kpiSistolica) kpiSistolica.textContent = data.promedios.sistolica;
+            if (kpiDiastolica) kpiDiastolica.textContent = data.promedios.diastolica;
 
             const fechas = data.registros.map(r => r.fecha);
             const glucosas = data.registros.map(r => r.glucosa);
             const sistolicas = data.registros.map(r => r.sistolica);
             const diastolicas = data.registros.map(r => r.diastolica);
 
-            if (chartGlucosaInstance) chartGlucosaInstance.destroy();
-            chartGlucosaInstance = new Chart(document.getElementById('chartGlucosa'), {
-                type: 'line',
-                data: {
-                    labels: fechas,
-                    datasets: [{
-                        label: 'Glucosa (mg/dL)',
-                        data: glucosas,
-                        borderColor: '#d97706',
-                        backgroundColor: 'rgba(217, 119, 6, 0.1)',
-                        tension: 0.3,
-                        fill: true
-                    }]
-                }
-            });
+            const canvasGlucosa = document.getElementById('chartGlucosa');
+            if (canvasGlucosa) {
+                if (chartGlucosaInstance) chartGlucosaInstance.destroy();
+                chartGlucosaInstance = new Chart(canvasGlucosa, {
+                    type: 'line',
+                    data: {
+                        labels: fechas,
+                        datasets: [{
+                            label: 'Glucosa (mg/dL)',
+                            data: glucosas,
+                            borderColor: '#d97706',
+                            backgroundColor: 'rgba(217, 119, 6, 0.1)',
+                            tension: 0.3,
+                            fill: true
+                        }]
+                    }
+                });
+            }
 
-            if (chartPresionInstance) chartPresionInstance.destroy();
-            chartPresionInstance = new Chart(document.getElementById('chartPresion'), {
-                type: 'line',
-                data: {
-                    labels: fechas,
-                    datasets: [
-                        {
-                            label: 'Sistólica (mmHg)',
-                            data: sistolicas,
-                            borderColor: '#e11d48',
-                            tension: 0.3
-                        },
-                        {
-                            label: 'Diastólica (mmHg)',
-                            data: diastolicas,
-                            borderColor: '#0284c7',
-                            tension: 0.3
-                        }
-                    ]
-                }
-            });
+            const canvasPresion = document.getElementById('chartPresion');
+            if (canvasPresion) {
+                if (chartPresionInstance) chartPresionInstance.destroy();
+                chartPresionInstance = new Chart(canvasPresion, {
+                    type: 'line',
+                    data: {
+                        labels: fechas,
+                        datasets: [
+                            {
+                                label: 'Sistólica (mmHg)',
+                                data: sistolicas,
+                                borderColor: '#e11d48',
+                                tension: 0.3
+                            },
+                            {
+                                label: 'Diastólica (mmHg)',
+                                data: diastolicas,
+                                borderColor: '#0284c7',
+                                tension: 0.3
+                            }
+                        ]
+                    }
+                });
+            }
 
             const tbody = document.getElementById('tablaHistorial');
             if (data.registros.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="6" class="py-4 px-4 text-center text-slate-400">Aún no hay registros guardados.</td></tr>';
+                if (tbody) {
+                    tbody.innerHTML = '<tr><td colspan="6" class="py-4 px-4 text-center text-slate-400">Aún no hay registros guardados.</td></tr>';
+                }
                 return;
             }
 
             const ultimoReg = data.registros[data.registros.length - 1];
-            if (ultimoReg && ultimoReg.glucosa >= 70 && ultimoReg.glucosa <= 260) {
-                document.getElementById('simG0').value = Math.round(ultimoReg.glucosa);
+            const simG0 = document.getElementById('simG0');
+            if (ultimoReg && ultimoReg.glucosa >= 70 && ultimoReg.glucosa <= 260 && simG0) {
+                simG0.value = Math.round(ultimoReg.glucosa);
                 actualizarLabelsSim();
             }
-        if (tbody) {
-            tbody.innerHTML = [...data.registros].reverse().map(r => {
-                const badge = r.nivel === 'peligro'
-                    ? '<span class="px-2 py-1 text-xs rounded-full bg-rose-100 text-rose-700 font-semibold">Alerta</span>'
-                    : r.nivel === 'precaucion'
-                    ? '<span class="px-2 py-1 text-xs rounded-full bg-amber-100 text-amber-700 font-semibold">Precaución</span>'
-                    : '<span class="px-2 py-1 text-xs rounded-full bg-emerald-100 text-emerald-700 font-semibold">Estable</span>';
 
-                return `
-                    <tr class="hover:bg-slate-50">
-                        <td class="py-3 px-4 text-slate-500">${r.fecha}</td>
-                        <td class="py-3 px-4 font-medium">${r.paciente}</td>
-                        <td class="py-3 px-4 font-semibold text-amber-700">${r.glucosa} mg/dL</td>
-                        <td class="py-3 px-4 font-semibold text-slate-700">${r.sistolica}/${r.diastolica} mmHg</td>
-                        <td class="py-3 px-4">${badge}</td>
-                        <td class="py-3 px-4 text-slate-500">${r.notas || '-'}</td>
-                    </tr>
-                `;
-            }).join('');
+            if (tbody) {
+                tbody.innerHTML = [...data.registros].reverse().map(r => {
+                    const badge = r.nivel === 'peligro'
+                        ? '<span class="px-2 py-1 text-xs rounded-full bg-rose-100 text-rose-700 font-semibold">Alerta</span>'
+                        : r.nivel === 'precaucion'
+                        ? '<span class="px-2 py-1 text-xs rounded-full bg-amber-100 text-amber-700 font-semibold">Precaución</span>'
+                        : '<span class="px-2 py-1 text-xs rounded-full bg-emerald-100 text-emerald-700 font-semibold">Estable</span>';
+
+                    return `
+                        <tr class="hover:bg-slate-50">
+                            <td class="py-3 px-4 text-slate-500">${r.fecha}</td>
+                            <td class="py-3 px-4 font-medium">${r.paciente}</td>
+                            <td class="py-3 px-4 font-semibold text-amber-700">${r.glucosa} mg/dL</td>
+                            <td class="py-3 px-4 font-semibold text-slate-700">${r.sistolica}/${r.diastolica} mmHg</td>
+                            <td class="py-3 px-4">${badge}</td>
+                            <td class="py-3 px-4 text-slate-500">${r.notas || '-'}</td>
+                        </tr>
+                    `;
+                }).join('');
+            }
         }
 
         function actualizarLabelsSim() {
