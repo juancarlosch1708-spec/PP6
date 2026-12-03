@@ -663,7 +663,7 @@
                 document.getElementById('simG0').value = Math.round(ultimoReg.glucosa);
                 actualizarLabelsSim();
             }
-
+        if (tbody) {
             tbody.innerHTML = [...data.registros].reverse().map(r => {
                 const badge = r.nivel === 'peligro'
                     ? '<span class="px-2 py-1 text-xs rounded-full bg-rose-100 text-rose-700 font-semibold">Alerta</span>'
